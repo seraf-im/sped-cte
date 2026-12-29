@@ -236,6 +236,15 @@ class Complements
             throw DocumentsException::wrongDocument(4, "[$cStat] $xMotivo");
         }
 
+        //o retorno precisa ser deste evento: mesma chave, ambiente, tipo e sequencia
+        foreach (['chCTe', 'tpAmb', 'tpEvento', 'nSeqEvento'] as $tag) {
+            $sent = $event->getElementsByTagName($tag)->item(0);
+            $got = $retEv->getElementsByTagName($tag)->item(0);
+            if (!empty($got) && ltrim($got->nodeValue, '0') !== ltrim($sent->nodeValue ?? '', '0')) {
+                throw DocumentsException::wrongDocument(5, "O retorno do evento tem outro $tag.");
+            }
+        }
+
         return self::join(
             $ev->saveXML($event),
             $ret->saveXML($retEv),

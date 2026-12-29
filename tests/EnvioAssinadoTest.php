@@ -229,4 +229,22 @@ class EnvioAssinadoTest extends TestCase
         $this->expectException(\NFePHP\CTe\Exception\DocumentsException::class);
         Complements::toAuthorize($assinado, self::retorno($assinado, $troca));
     }
+
+    /** O retorno precisa ser do evento enviado. */
+    public function testRetornoDeOutroEventoEhRecusado(): void
+    {
+        $chave = str_repeat('1', 44);
+        $evento = "<eventoCTe versao=\"4.00\"><infEvento><tpAmb>2</tpAmb><chCTe>$chave</chCTe><tpEvento>110110</tpEvento><nSeqEvento>001</nSeqEvento></infEvento></eventoCTe>";
+        $retorno = static fn (string $ch, string $amb, string $tp, string $seq): string => "<retEventoCTe versao=\"4.00\"><infEvento><tpAmb>$amb</tpAmb><cStat>135</cStat><xMotivo>ok</xMotivo>"
+            . "<chCTe>$ch</chCTe><tpEvento>$tp</tpEvento><nSeqEvento>$seq</nSeqEvento></infEvento></retEventoCTe>";
+        self::assertStringContainsString('<procEventoCTe', Complements::toAuthorize($evento, $retorno($chave, '2', '110110', '1')));
+        foreach ([[str_repeat('2', 44), '2', '110110', '1'], [$chave, '1', '110110', '1'], [$chave, '2', '110111', '1'], [$chave, '2', '110110', '2']] as $outro) {
+            try {
+                Complements::toAuthorize($evento, $retorno(...$outro));
+                self::fail('aceitou o retorno de outro evento');
+            } catch (\NFePHP\CTe\Exception\DocumentsException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
 }
