@@ -350,6 +350,8 @@ class Tools
         $dom->preserveWhiteSpace = false;
         $dom->formatOutput = false;
         $dom->loadXML($signed);
+        //sem declaração no XML, os acentos sairiam como entidades numéricas
+        $dom->encoding = 'UTF-8';
         if (empty($dom->getElementsByTagName('infCTeSupl')->item(0))) {
             $signed = $this->addQRCode($dom);
         }

@@ -61,6 +61,16 @@ class EnvioAssinadoTest extends TestCase
     }
 
     #[DataProvider('documentos')]
+    public function test_acentosEmUtf8MesmoSemDeclaracao($nome)
+    {
+        $semDeclaracao = preg_replace('/<\?xml.*?\?>/', '', self::xml($nome));
+        $assinado = $this->tools()->signCTe($semDeclaracao);
+
+        $this->assertStringNotContainsString('&#', $assinado);
+        $this->assertStringContainsString('São Paulo', $assinado);
+    }
+
+    #[DataProvider('documentos')]
     public function test_enviaOsMesmosBytes($nome)
     {
         $tools = $this->tools();
