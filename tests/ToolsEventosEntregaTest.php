@@ -15,7 +15,7 @@ class ToolsEventosEntregaTest extends TestCase
     /** @var Tools */
     private $tools;
 
-    protected function setUp()
+    protected function setUp(): void
     {
         $config = json_encode([
             'atualizacao' => '2026-11-20 00:00:00',
