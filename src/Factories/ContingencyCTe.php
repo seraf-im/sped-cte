@@ -38,7 +38,16 @@ class ContingencyCTe
         $mes = $dtEmi->format('m');
         $tpEmis = (string)$contingency->tpEmis;
         $emit = $dom->getElementsByTagName('emit')->item(0);
-        $cnpj = $emit->getElementsByTagName('CNPJ')->item(0)->nodeValue;
+        $doc = $emit->getElementsByTagName('CNPJ')->item(0);
+        if (empty($doc)) {
+            $doc = $emit->getElementsByTagName('CPF')->item(0);
+        }
+        $cnpj = $doc->nodeValue;
+        //o QR Code leva a chave antiga: sai daqui e é refeito na assinatura
+        $supl = $dom->getElementsByTagName('infCTeSupl')->item(0);
+        if (!empty($supl)) {
+            $supl->parentNode->removeChild($supl);
+        }
 
         $motivo = trim(Strings::replaceUnacceptableCharacters($contingency->motive));
         $dt = new DateTime();

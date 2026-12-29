@@ -39,6 +39,118 @@ class Tools extends ToolsCommon
         . 'acrescimos legais.';
 
     /**
+     * When true, the event methods only build, sign and validate: the signed event is returned and
+     * nothing is sent. Use sefazEnviaEvento() to transmit it.
+     * @var bool
+     */
+    private $prepareEvents = false;
+
+    /**
+     * @param bool $prepare
+     * @return void
+     */
+    public function prepareEventsOnly($prepare = true)
+    {
+        $this->prepareEvents = (bool) $prepare;
+    }
+
+    /**
+     * Transmit an already signed CTe, CTeOS or CTeSimp exactly as received. Nothing is changed or
+     * signed again, so the caller may store the document before calling it and resend the same bytes.
+     * @param string $xml
+     * @return string soap response xml
+     */
+    public function sefazEnviaAssinado($xml)
+    {
+        $root = $this->validateCTe($xml);
+        $dom = new \DOMDocument('1.0', 'UTF-8');
+        $dom->loadXML($xml);
+        $ide = $dom->getElementsByTagName('ide')->item(0);
+        $tpAmb = $ide->getElementsByTagName('tpAmb')->item(0)->nodeValue;
+        if ((int) $tpAmb !== (int) $this->tpAmb) {
+            throw new RuntimeException("O ambiente do CT-e [$tpAmb] difere do configurado [{$this->tpAmb}].");
+        }
+        $tpEmis = (int) $ide->getElementsByTagName('tpEmis')->item(0)->nodeValue;
+        if ($tpEmis !== (int) $this->contingency->tpEmis) {
+            throw new RuntimeException(
+                "O tpEmis do CT-e [$tpEmis] difere do modo de emissão ativo [{$this->contingency->tpEmis}]."
+            );
+        }
+        $this->model($root === 'CTeOS' ? 67 : 57);
+        $servico = $root === 'CTeSimp' ? 'CteRecepcaoSimp' : 'CteRecepcao';
+        $this->checkContingencyForWebServices($servico);
+        $this->servico($servico, $this->config->siglaUF, $this->tpAmb);
+        $request = $this->withoutDeclaration($xml);
+        $this->lastRequest = $request;
+        $gzdata = base64_encode(gzencode($request, 9));
+        $body = "<cteDadosMsg xmlns=\"$this->urlNamespace\">$gzdata</cteDadosMsg>";
+        $this->lastResponse = $this->sendRequest($body, ['cteDadosMsg' => $gzdata]);
+        return $this->lastResponse;
+    }
+
+    /**
+     * Transmit an event signed by the event methods in prepareEventsOnly() mode.
+     * @param string $xml
+     * @return string soap response xml
+     */
+    public function sefazEnviaEvento($xml)
+    {
+        if (!Signer::isSigned($xml, 'infEvento')) {
+            throw new RuntimeException('O evento não está assinado.');
+        }
+        $dom = new \DOMDocument('1.0', 'UTF-8');
+        $dom->loadXML($xml);
+        $chave = $dom->getElementsByTagName('chCTe')->item(0)->nodeValue;
+        $tpAmb = $dom->getElementsByTagName('tpAmb')->item(0)->nodeValue;
+        if ((int) $tpAmb !== (int) $this->tpAmb) {
+            throw new RuntimeException("O ambiente do evento [$tpAmb] difere do configurado [{$this->tpAmb}].");
+        }
+        $this->model((int) substr($chave, 20, 2));
+        $servico = 'CteRecepcaoEvento';
+        $this->checkContingencyForWebServices($servico);
+        $uf = UFList::getUFByCode($dom->getElementsByTagName('cOrgao')->item(0)->nodeValue);
+        $this->servico($servico, $uf, $this->tpAmb);
+        $request = $this->withoutDeclaration($xml);
+        $this->validateEvent($request);
+        return $this->sendEvent($request);
+    }
+
+    /**
+     * The event XSD declares detEvento with processContents="skip": its content is verified here.
+     * @param string $request
+     * @return void
+     */
+    private function validateEvent($request)
+    {
+        $this->isValid($this->urlVersion, $request, 'eventoCTe');
+        $dom = new \DOMDocument('1.0', 'UTF-8');
+        $dom->loadXML($request);
+        foreach ($dom->getElementsByTagName('detEvento')->item(0)->childNodes as $node) {
+            if ($node->nodeType === XML_ELEMENT_NODE) {
+                $detail = new \DOMDocument('1.0', 'UTF-8');
+                $detail->appendChild($detail->importNode($node, true));
+                $this->isValid(
+                    $this->urlVersion,
+                    $detail->saveXML($detail->documentElement),
+                    $node->localName
+                );
+            }
+        }
+    }
+
+    /**
+     * @param string $request
+     * @return string
+     */
+    private function sendEvent($request)
+    {
+        $this->lastRequest = $request;
+        $body = "<cteDadosMsg xmlns=\"$this->urlNamespace\">$request</cteDadosMsg>";
+        $this->lastResponse = $this->sendRequest($body, ['cteDadosMsg' => $request]);
+        return $this->lastResponse;
+    }
+
+    /**
      * Request authorization to issue CTe in batch with one or more documents
      * @param string $xml string do xml
      * @return string soap response xml
@@ -546,12 +658,8 @@ class Tools extends ToolsCommon
             $this->canonical
         );
         $request = Strings::clearXmlString($request, true);
-        $this->isValid($this->urlVersion, $request, 'eventoCTe');
-        $this->lastRequest = $request;
-        $parameters = ['cteDadosMsg' => $request];
-        $body = "<cteDadosMsg xmlns=\"$this->urlNamespace\">$request</cteDadosMsg>";
-        $this->lastResponse = $this->sendRequest($body, $parameters);
-        return $this->lastResponse;
+        $this->validateEvent($request);
+        return $this->prepareEvents ? $request : $this->sendEvent($request);
     }
 
     /**
@@ -654,7 +762,9 @@ class Tools extends ToolsCommon
             throw new InvalidArgumentException('Validacao CT-e: a string do CT-e esta vazio!');
         }
         //verifica a assinatura do CTe, exception caso de falha
-        Signer::isSigned($cte, 'infCte');
+        if (!Signer::isSigned($cte, 'infCte')) {
+            throw new InvalidArgumentException('Validacao CT-e: o CT-e nao esta assinado!');
+        }
         $dom = new \DOMDocument('1.0', 'utf-8');
         $dom->formatOutput = false;
         $dom->preserveWhiteSpace = false;

@@ -280,9 +280,13 @@ class Tools
             if (empty($this->config->schemes)) {
                 $this->config->schemes = $this->availableVersions[$version];
             }
-            $this->pathschemes = realpath(
-                __DIR__ . '/../../schemes/' . $this->config->schemes
-            ) . '/';
+            $path = realpath(__DIR__ . '/../../schemes/' . $this->config->schemes);
+            if ($path === false || !is_dir($path)) {
+                throw new InvalidArgumentException(
+                    "O pacote de schemas [{$this->config->schemes}] não existe."
+                );
+            }
+            $this->pathschemes = $path . '/';
         }
         return $this->versao;
     }
@@ -346,78 +350,104 @@ class Tools
         $dom->preserveWhiteSpace = false;
         $dom->formatOutput = false;
         $dom->loadXML($signed);
-        //exception will be throw if CTe is not valid
-        $modelo = $dom->getElementsByTagName('mod')->item(0)->nodeValue;
-
-        $tpCTe = (int)$dom->getElementsByTagName('tpCTe')->item(0)->nodeValue;
-        if (($tpCTe == 5) || ($tpCTe == 6)) {
-            $method = 'cteSimp';
-        } else {
-            $method = 'cte';
-        }
-
-        if ($modelo == 67) {
-            $method = 'cteOS';
-        }
-        $isInfCTeSupl = !empty($dom->getElementsByTagName('infCTeSupl')->item(0));
-        if (!$isInfCTeSupl) {
+        if (empty($dom->getElementsByTagName('infCTeSupl')->item(0))) {
             $signed = $this->addQRCode($dom);
         }
-        $this->isValid($this->versao, $signed, $method);
-        $modal = (int)$dom->getElementsByTagName('modal')->item(0)->nodeValue;
-        if ($modelo == 57) {
-            switch ($modal) {
-                case 1:
-                    //Rodoviário
-                    $rodo = $this->getModalXML($dom, 'rodo');
-                    if ($rodo) {
-                        $this->isValid($this->versao, $rodo, 'cteModalRodoviario');
-                    }
-                    break;
-                case 2:
-                    //Aéreo
-                    $aereo = $this->getModalXML($dom, 'aereo');
-                    if ($aereo) {
-                        $this->isValid($this->versao, $aereo, 'cteModalAereo');
-                    }
-                    break;
-                case 3:
-                    //Aquaviário
-                    $aquav = $this->getModalXML($dom, 'aquav');
-                    if ($aquav) {
-                        $this->isValid($this->versao, $aquav, 'cteModalAquaviario');
-                    }
-                    break;
-                case 4:
-                    //Ferroviário
-                    $ferrov = $this->getModalXML($dom, 'ferrov');
-                    if ($ferrov) {
-                        $this->isValid($this->versao, $ferrov, 'cteModalFerroviario');
-                    }
-                    break;
-                case 5:
-                    //Dutoviário
-                    $duto = $this->getModalXML($dom, 'duto');
-                    if ($duto) {
-                        $this->isValid($this->versao, $duto, 'cteModalDutoviario');
-                    }
-                    break;
-                case 6:
-                    //Multimodal
-                    $multimodal = $this->getModalXML($dom, 'multimodal');
-                    if ($multimodal) {
-                        $this->isValid($this->versao, $multimodal, 'cteMultiModal');
-                    }
-                    break;
+        //exception will be throw if CTe is not valid
+        $this->validateCTe($signed);
+        return $signed;
+    }
+
+    /**
+     * Validate a signed CTe, CTeOS or CTeSimp: signature, layout and modal group.
+     * The main XSD declares infModal with processContents="skip", so the presence, the type and
+     * the content of the modal group are verified here.
+     * @param string $xml
+     * @return string root tag of the document
+     * @throws RuntimeException
+     */
+    public function validateCTe($xml)
+    {
+        $dom = new DOMDocument('1.0', 'UTF-8');
+        $dom->preserveWhiteSpace = false;
+        $dom->formatOutput = false;
+        if (!$dom->loadXML($xml)) {
+            throw new InvalidArgumentException('O documento não é um XML válido.');
+        }
+        $root = $dom->documentElement->localName;
+        $schemas = ['CTe' => 'cte', 'CTeOS' => 'cteOS', 'CTeSimp' => 'cteSimp'];
+        if (!isset($schemas[$root])) {
+            throw new InvalidArgumentException("O documento [$root] não é um CT-e.");
+        }
+        if (!Signer::isSigned($xml, 'infCte')) {
+            throw new RuntimeException('O CT-e não está assinado.');
+        }
+        $this->isValid($this->versao, $this->withoutDeclaration($xml), $schemas[$root]);
+        $this->validateModal($dom, $root);
+        return $root;
+    }
+
+    /**
+     * @param DOMDocument $dom
+     * @param string $root
+     * @return void
+     * @throws RuntimeException
+     */
+    protected function validateModal(DOMDocument $dom, $root)
+    {
+        $ide = $dom->getElementsByTagName('ide')->item(0);
+        $valor = function ($tag) use ($ide) {
+            $node = $ide->getElementsByTagName($tag)->item(0);
+            return $node ? $node->nodeValue : '';
+        };
+        $groups = [
+            '01' => ['rodo', 'cteModalRodoviario'],
+            '02' => ['aereo', 'cteModalAereo'],
+            '03' => ['aquav', 'cteModalAquaviario'],
+            '04' => ['ferrov', 'cteModalFerroviario'],
+            '05' => ['duto', 'cteModalDutoviario'],
+            '06' => ['multimodal', 'cteMultiModal'],
+        ];
+        $modal = $valor('modal');
+        $expected = isset($groups[$modal]) ? $groups[$modal] : null;
+        if ($root === 'CTeOS') {
+            // MOC 4.00, regras H015 a H018: só no rodoviário e fora do transporte de valores (tpServ 7).
+            $expected = ($modal === '01' && $valor('tpServ') !== '7')
+                ? ['rodoOS', 'cteModalRodoviarioOS']
+                : null;
+        }
+        $infModal = $dom->getElementsByTagName('infModal')->item(0);
+        if (empty($infModal)) {
+            // Complemento de valores não tem o grupo do modal.
+            if ($expected !== null && $valor('tpCTe') !== '1') {
+                throw new RuntimeException("Falta o grupo do modal [{$expected[0]}].");
             }
-        } else if ($modelo == 67) {
-            //Rodoviário
-            $rodoOS = $this->getModalXML($dom, 'rodoOS');
-            if ($rodoOS) {
-                $this->isValid($this->versao, $rodoOS, 'cteModalRodoviarioOS');
+            return;
+        }
+        $found = [];
+        foreach ($infModal->childNodes as $child) {
+            if ($child->nodeType === XML_ELEMENT_NODE) {
+                $found[] = $child->localName;
             }
         }
-        return $signed;
+        if ($expected === null) {
+            throw new RuntimeException('Este documento não aceita o grupo infModal.');
+        }
+        if ($found !== [$expected[0]]) {
+            throw new RuntimeException(
+                "O modal [$modal] exige o grupo [{$expected[0]}] e veio [" . implode(', ', $found) . '].'
+            );
+        }
+        $this->isValid($this->versao, $this->getModalXML($dom, $expected[0]), $expected[1]);
+    }
+
+    /**
+     * @param string $xml
+     * @return string
+     */
+    protected function withoutDeclaration($xml)
+    {
+        return trim(preg_replace('/^\s*<\?xml.*?\?>/s', '', $xml));
     }
 
     /**
@@ -438,6 +468,21 @@ class Tools
     }
 
     /**
+     * Apply the active contingency and sign again, WITHOUT sending: the access key changes, so the
+     * caller must be able to store the new document before any transmission.
+     * @param string $xml
+     * @return string signed xml
+     * @throws RuntimeException
+     */
+    public function prepareContingency($xml)
+    {
+        if ($this->contingency->type == '') {
+            throw new RuntimeException('Não há contingência ativada.');
+        }
+        return $this->correctCTeForContingencyMode($xml);
+    }
+
+    /**
      * @param string $xml CTe xml content
      * @return string
      * @todo
@@ -455,17 +500,19 @@ class Tools
     /**
      * Performs xml validation with its respective
      * XSD structure definition document
-     * NOTE: if dont exists the XSD file will return true
      * @param string $version layout version
      * @param string $body
      * @param string $method
      * @return boolean
+     * @throws RuntimeException when the XSD file does not exist
      */
     protected function isValid($version, $body, $method)
     {
         $schema = $this->pathschemes . $method . "_v$version.xsd";
         if (!is_file($schema)) {
-            return true;
+            throw new RuntimeException(
+                "O schema [{$method}_v$version.xsd] não existe no pacote [{$this->config->schemes}]."
+            );
         }
         return Validator::isValid(
             $body,
@@ -643,7 +690,7 @@ class Tools
      */
     protected function addQRCode(DOMDocument $dom)
     {
-        $tpAmb = $this->config->tpAmb == 1 ? 'producao' : 'homologacao';
+        $tpAmb = $this->ambiente;
         $sigla = $this->config->siglaUF;
         $webs = new Webservices($this->getXmlUrlPath());
         $std = $webs->get($sigla, $tpAmb, $this->modelo);
