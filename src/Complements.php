@@ -111,57 +111,10 @@ class Complements
      * @param string $request
      * @param string $response
      * @return string
-     * @throws InvalidArgumentException
      */
     protected static function addCTeProtocol($request, $response)
     {
-        $req = new DOMDocument('1.0', 'UTF-8');
-        $req->preserveWhiteSpace = false;
-        $req->formatOutput = false;
-        $req->loadXML($request);
-
-        $cte = $req->getElementsByTagName('CTe')->item(0);
-        $infCTe = $req->getElementsByTagName('infCte')->item(0);
-        $versao = $infCTe->getAttribute("versao");
-        $chave = Keys::extractAccessKey($infCTe->getAttribute("Id"));
-        $digCTe = $req->getElementsByTagName('DigestValue')
-            ->item(0)
-            ->nodeValue;
-
-        $ret = new DOMDocument('1.0', 'UTF-8');
-        $ret->preserveWhiteSpace = false;
-        $ret->formatOutput = false;
-        $ret->loadXML($response);
-        $retProt = $ret->getElementsByTagName('protCTe')->item(0);
-        if (!isset($retProt)) {
-            throw DocumentsException::wrongDocument(3, "&lt;protCTe&gt;");
-        }
-        $infProt = $ret->getElementsByTagName('infProt')->item(0);
-        $cStat  = $infProt->getElementsByTagName('cStat')->item(0)->nodeValue;
-        $xMotivo = $infProt->getElementsByTagName('xMotivo')->item(0)->nodeValue;
-        $dig = $infProt->getElementsByTagName("digVal")->item(0);
-        $digProt = '000';
-        if (isset($dig)) {
-            $digProt = $dig->nodeValue;
-        }
-        //100 Autorizado
-        //150 Autorizado fora do prazo
-        //110 Uso Denegado
-        //205 CTe Denegada
-        //301 Uso Denegado: Irregularidade fiscal do Emitente..
-        $cstatpermit = ['100', '150', '110', '205', '301'];
-        if (!in_array($cStat, $cstatpermit)) {
-            throw DocumentsException::wrongDocument(4, "[$cStat] $xMotivo");
-        }
-        if ($digCTe !== $digProt) {
-            throw DocumentsException::wrongDocument(5, "O digest é diferente");
-        }
-        return self::join(
-            $req->saveXML($cte),
-            $ret->saveXML($retProt),
-            'cteProc',
-            $versao
-        );
+        return self::addProtocol($request, $response, 'CTe', 'cteProc');
     }
 
     /**
@@ -169,57 +122,10 @@ class Complements
      * @param string $request
      * @param string $response
      * @return string
-     * @throws InvalidArgumentException
      */
     protected static function addCTeSimpProtocol($request, $response)
     {
-        $req = new DOMDocument('1.0', 'UTF-8');
-        $req->preserveWhiteSpace = false;
-        $req->formatOutput = false;
-        $req->loadXML($request);
-
-        $cte = $req->getElementsByTagName('CTeSimp')->item(0);
-        $infCTe = $req->getElementsByTagName('infCte')->item(0);
-        $versao = $infCTe->getAttribute("versao");
-        $chave = Keys::extractAccessKey($infCTe->getAttribute("Id"));
-        $digCTe = $req->getElementsByTagName('DigestValue')
-            ->item(0)
-            ->nodeValue;
-
-        $ret = new DOMDocument('1.0', 'UTF-8');
-        $ret->preserveWhiteSpace = false;
-        $ret->formatOutput = false;
-        $ret->loadXML($response);
-        $retProt = $ret->getElementsByTagName('protCTe')->item(0);
-        if (!isset($retProt)) {
-            throw DocumentsException::wrongDocument(3, "&lt;protCTe&gt;");
-        }
-        $infProt = $ret->getElementsByTagName('infProt')->item(0);
-        $cStat  = $infProt->getElementsByTagName('cStat')->item(0)->nodeValue;
-        $xMotivo = $infProt->getElementsByTagName('xMotivo')->item(0)->nodeValue;
-        $dig = $infProt->getElementsByTagName("digVal")->item(0);
-        $digProt = '000';
-        if (isset($dig)) {
-            $digProt = $dig->nodeValue;
-        }
-        //100 Autorizado
-        //150 Autorizado fora do prazo
-        //110 Uso Denegado
-        //205 CTe Denegada
-        //301 Uso Denegado: Irregularidade fiscal do Emitente..
-        $cstatpermit = ['100', '150', '110', '205', '301'];
-        if (!in_array($cStat, $cstatpermit)) {
-            throw DocumentsException::wrongDocument(4, "[$cStat] $xMotivo");
-        }
-        if ($digCTe !== $digProt) {
-            throw DocumentsException::wrongDocument(5, "O digest é diferente");
-        }
-        return self::join(
-            $req->saveXML($cte),
-            $ret->saveXML($retProt),
-            'cteSimpProc',
-            $versao
-        );
+        return self::addProtocol($request, $response, 'CTeSimp', 'cteSimpProc');
     }
 
     /**
@@ -227,22 +133,34 @@ class Complements
      * @param string $request
      * @param string $response
      * @return string
-     * @throws InvalidArgumentException
      */
     protected static function addCTeOSProtocol($request, $response)
+    {
+        return self::addProtocol($request, $response, 'CTeOS', 'cteOSProc');
+    }
+
+    /**
+     * Join the document and its own protocol. The protocol must have the same access key, environment
+     * and digest, and its status must be an authorization.
+     * @param string $request
+     * @param string $response
+     * @param string $root
+     * @param string $nodename
+     * @return string
+     */
+    private static function addProtocol($request, $response, $root, $nodename)
     {
         $req = new DOMDocument('1.0', 'UTF-8');
         $req->preserveWhiteSpace = false;
         $req->formatOutput = false;
         $req->loadXML($request);
 
-        $cte = $req->getElementsByTagName('CTeOS')->item(0);
+        $cte = $req->getElementsByTagName($root)->item(0);
         $infCTe = $req->getElementsByTagName('infCte')->item(0);
         $versao = $infCTe->getAttribute("versao");
         $chave = Keys::extractAccessKey($infCTe->getAttribute("Id"));
-        $digCTe = $req->getElementsByTagName('DigestValue')
-            ->item(0)
-            ->nodeValue;
+        $tpAmb = $req->getElementsByTagName('tpAmb')->item(0)->nodeValue;
+        $digCTe = $req->getElementsByTagName('DigestValue')->item(0)->nodeValue;
 
         $ret = new DOMDocument('1.0', 'UTF-8');
         $ret->preserveWhiteSpace = false;
@@ -252,29 +170,30 @@ class Complements
         if (!isset($retProt)) {
             throw DocumentsException::wrongDocument(3, "&lt;protCTe&gt;");
         }
-        $infProt = $ret->getElementsByTagName('infProt')->item(0);
-        $cStat  = $infProt->getElementsByTagName('cStat')->item(0)->nodeValue;
-        $xMotivo = $infProt->getElementsByTagName('xMotivo')->item(0)->nodeValue;
-        $dig = $infProt->getElementsByTagName("digVal")->item(0);
-        $digProt = '000';
-        if (isset($dig)) {
-            $digProt = $dig->nodeValue;
+        $valor = function ($tag) use ($retProt) {
+            $node = $retProt->getElementsByTagName($tag)->item(0);
+            return $node ? $node->nodeValue : '';
+        };
+        //100 Autorizado, 150 Autorizado fora do prazo
+        if (!in_array($valor('cStat'), ['100', '150'], true)) {
+            throw DocumentsException::wrongDocument(4, "[{$valor('cStat')}] {$valor('xMotivo')}");
         }
-        //100 Autorizado
-        //150 Autorizado fora do prazo
-        //110 Uso Denegado
-        //205 CTe Denegada
-        $cstatpermit = ['100', '150', '110', '205'];
-        if (!in_array($cStat, $cstatpermit)) {
-            throw DocumentsException::wrongDocument(4, "[$cStat] $xMotivo");
+        if ($valor('chCTe') !== $chave) {
+            throw DocumentsException::wrongDocument(5, "A chave de acesso é diferente");
         }
-        if ($digCTe !== $digProt) {
+        if ($valor('tpAmb') !== $tpAmb) {
+            throw DocumentsException::wrongDocument(5, "O ambiente é diferente");
+        }
+        if ($valor('nProt') === '') {
+            throw DocumentsException::wrongDocument(5, "Falta o número do protocolo");
+        }
+        if ($valor('digVal') !== $digCTe) {
             throw DocumentsException::wrongDocument(5, "O digest é diferente");
         }
         return self::join(
             $req->saveXML($cte),
             $ret->saveXML($retProt),
-            'cteOSProc',
+            $nodename,
             $versao
         );
     }

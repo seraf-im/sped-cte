@@ -48,6 +48,7 @@ class Standardize
         'retConsSitCTe',
         'cteProc',
         'cteOSProc',
+        'cteSimpProc',
         'procEventoCTe',
         'retEventoCTe',
         'cteRetRecepcaoResult',
